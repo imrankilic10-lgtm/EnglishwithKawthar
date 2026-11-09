@@ -6,6 +6,7 @@ import { esc, TL, fmtH, lower } from "../lib/format.js";
 import { fmtDate, monthLabel, monthEnd, daysBetween, addDays, MONTHS } from "../lib/dates.js";
 import { isOwner } from "../domain.js";
 import { chip, empty, statusOfLevel, modeLabel, unitLabel, avatar } from "../ui.js";
+import { stackedBars } from "../charts.js";
 
 // Seçilen görünüm bu cihazda hatırlanır (tarayıcı izin vermezse liste açılır).
 const VIEW_KEY = "kawthar.payView";
@@ -99,6 +100,15 @@ export function teacherShares(M){
   for (const v of Object.values(out)) v.total = v.sent + v.toSend + v.waiting;
   return out;
 }
+// Ay ay tahsilat (seçili ayın 2 öncesi, kendisi, 2 sonrası). Önceden Bugün ekranındaydı.
+function trendCard(M){
+  const shift = n => { let [y, m] = M.split("-").map(Number); m += n; while (m > 12){ m -= 12; y++; } while (m < 1){ m += 12; y--; } return `${y}-${String(m).padStart(2, "0")}`; };
+  const months = [-2, -1, 0, 1, 2].map(shift).map(key => {
+    const s = D.monthSummary(key), [y, mm] = key.split("-").map(Number);
+    return { label: MONTHS[mm - 1].slice(0, 3), full: `${MONTHS[mm - 1]} ${y}`, current: key === M, values: { alinan: s.alinan, bekliyor: s.bekliyor, gecikti: s.gecikti } };
+  });
+  return `<details class="card trend"><summary class="card-h"><h3>Ay ay tahsilat</h3><span class="hint">göster</span></summary>${stackedBars(months, { title: "Aylık tahsilat" })}</details>`;
+}
 function netCard(M){
   const n = monthNet(M);
   if (!n.all) return "";
@@ -152,8 +162,9 @@ function listView(){
       cutOpen: paidRows.filter(x => !x.p.teacherPaid).reduce((a, x) => a + (Number(x.p.teacherCut) || 0), 0),
       // monthNet ve Hocalar ile aynı hesap: ödenmemiş kalemin payı, ödendiğinde oluşacak paydır
       cutAll: all.reduce((a, x) => a + (x.status === "odendi" ? Number(x.p.teacherCut) || 0 : D.teacherCut(x.e, x.amount)), 0) }, `${monthLabel(S.month)} toplamı`)}
+    ${rows.length ? groups : `<div class="panel">${empty(base.length ? "Bu filtreyle kayıt yok." : `${monthLabel(S.month)} için ödeme ya da bekleyen ödeme yok.`)}</div>`}
     ${netCard(S.month)}
-    ${rows.length ? groups : `<div class="panel">${empty(base.length ? "Bu filtreyle kayıt yok." : `${monthLabel(S.month)} için ödeme ya da bekleyen ödeme yok.`)}</div>`}`;
+    ${trendCard(S.month)}`;
 }
 
 // ---------- tablo ----------

@@ -3,13 +3,11 @@
 // değişiklikler sayfa yenilenince kaybolur. Üretim derlemesine girmez (gerçek öğrenci verisi yayına çıkmasın).
 import { COLLECTIONS } from "./mappers.js";
 import { toV2 } from "../migrate.js";
+// Sadece en yeni dışa aktarım + taşıma ayarları (vite.config.js demoData eklentisi).
+import { source, data as dump, cfg } from "virtual:demo-data";
 
 export async function createLocalBackend(){
-  const files = import.meta.glob("../../../data/kawthar-veriler-*.json", { import: "default" });
-  const latest = Object.keys(files).sort().pop();
-  // Taşımanın veriye özgü ayarları (varsa): data/tasima-ayarlari.json
-  const cfg = Object.values(import.meta.glob("../../../data/tasima-ayarlari.json", { import: "default", eager: true }))[0] || {};
-  const { data: seed, errors } = toV2(latest ? await files[latest]() : {}, { merges: cfg.merges || {}, partials: cfg.partials || {} });
+  const { data: seed, errors } = toV2(dump, { merges: cfg.merges || {}, partials: cfg.partials || {} });
   if (errors.length) console.error("Demo verisi taşınırken hata:", errors);
   const stores = Object.fromEntries(COLLECTIONS.map(c => [c, structuredClone(seed[c] || {})]));
   for (const c of COLLECTIONS) for (const [id, d] of Object.entries(stores[c])) stores[c][id] = { ...d, id };
@@ -18,7 +16,7 @@ export async function createLocalBackend(){
 
   return {
     kind: "local",
-    source: latest?.split("/").pop() || "boş",
+    source,
     auth: null,
     subscribe(col, onData){ listeners[col].add(onData); queueMicrotask(() => onData({ ...stores[col] })); return () => listeners[col].delete(onData); },
     async save(col, id, data){ stores[col][id] = { ...structuredClone(data), id }; emit(col); },

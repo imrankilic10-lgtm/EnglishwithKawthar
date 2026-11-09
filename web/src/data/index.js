@@ -7,7 +7,8 @@ import { createSupabaseBackend } from "./supabase.js";
 
 export async function openData(){
   // Paylaşım (önizleme) sürümü: veriler sayfayla gelir, değişiklikler kaydedilmez. Bkz. npm run build:share
-  if (import.meta.env.VITE_DEMO === "1"){ const { createLocalBackend } = await import("./local.js"); return createLocalBackend(); }
+  // Üretim derlemesinde asla (vite.config.js ayrıca derlemeyi durdurur).
+  if (import.meta.env.VITE_DEMO === "1" && import.meta.env.MODE !== "production"){ const { createLocalBackend } = await import("./local.js"); return createLocalBackend(); }
   const url = import.meta.env.VITE_SUPABASE_URL, key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
   if (url && key) return createSupabaseBackend(url, key);
   if (import.meta.env.DEV){ const { createLocalBackend } = await import("./local.js"); return createLocalBackend(); }

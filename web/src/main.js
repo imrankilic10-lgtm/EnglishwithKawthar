@@ -32,6 +32,13 @@ const PAGES = { ozet: "", ogrenciler: "Kayıtlar", program: "Haftalık plan", od
 function render(){
   document.querySelectorAll(".todayLbl").forEach(el => { el.textContent = fmtDateLong(D.today()); });
   document.querySelectorAll("[data-tab]").forEach(b => { if (b.dataset.tab === S.tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
+  // İlk okumada bir koleksiyon gelmediyse boş veri GÖSTERME (kullanıcı "silinmiş" sanıp tekrar eklemesin): tekrar dene ekranı.
+  if (loadFailed.size && S.loaded.size + loadFailed.size >= COLLECTIONS.length){
+    $("#app").innerHTML = `<div class="panel stack"><h2>Veriler okunamadı</h2>
+      <p class="hint" style="margin:0">İnternet bağlantını kontrol et ve tekrar dene. Verilerin silinmedi; sadece şu an okunamıyor.</p>
+      <div><button class="btn pri" data-act="dataRetry">Tekrar dene</button></div></div>`;
+    return;
+  }
   if (S.loaded.size < COLLECTIONS.length) return;
   R.beforeRender.forEach(fn => fn());
   const app = $("#app");
@@ -54,6 +61,8 @@ document.addEventListener("click", async e => {
   if (a === "close"){ closeSheet(); return; }
   if (a === "signOut"){ ctx.db?.auth?.signOut(); return; }
   if (a === "menu"){ document.body.classList.toggle("menu-open"); return; }
+  if (a === "dataRetry"){ loadFailed.clear(); $("#app").innerHTML = `<div class="panel empty">Veriler yükleniyor…</div>`; ctx.db?.retry?.(); return; }
+  if (a === "enterRetry"){ enter(); return; }
   document.body.classList.remove("menu-open");
   const fn = R.actions[a]; if (!fn) return;
   await fn(t, e);
@@ -115,18 +124,33 @@ async function boot(){
   await enter();
 }
 // Oturum açıkken: yetkiyi kontrol et, verilere bağlan.
+const loadFailed = new Set();   // ilk okumada gelmeyen koleksiyonlar
+let subscribed = false, lastErrToast = 0;
 async function enter(){
   if (ctx.db.auth){
-    const prof = await ctx.db.auth.profile();
+    let prof;
+    try { prof = await ctx.db.auth.profile(); }
+    catch {   // bağlantı hatası "yetki yok" sanılmasın
+      authShell(`<p class="kicker">Yönetim paneli</p><h2 class="auth-h">Bağlantı yok</h2>
+        <p class="hint auth-lead">Sunucuya ulaşılamadı. İnternet bağlantını kontrol edip tekrar dene.</p>
+        <div class="toolbar"><button class="btn pri" data-act="enterRetry">Tekrar dene</button><button class="btn" data-act="signOut">Çıkış yap</button></div>`);
+      return;
+    }
     S.user = prof;
     if (prof?.role !== "admin") return showNoAccess(prof);
   }
   document.body.classList.remove("login-mode");
   document.body.classList.add("authed");
   $("#app").innerHTML = `<div class="panel empty">Veriler yükleniyor…</div>`;
+  if (subscribed) return;
+  subscribed = true;
   for (const col of COLLECTIONS){
-    ctx.db.subscribe(col, m => { S[col] = m; S.loaded.add(col); scheduleRender(); },
-      () => { S.loaded.add(col); toast("Veriler okunamadı. Sayfayı yenile."); scheduleRender(); });
+    ctx.db.subscribe(col, m => { S[col] = m; S.loaded.add(col); loadFailed.delete(col); scheduleRender(); },
+      () => {
+        if (!S.loaded.has(col)) loadFailed.add(col);                 // ilk okuma: tekrar dene ekranı
+        else if (Date.now() - lastErrToast > 30000){ lastErrToast = Date.now(); toast("Bağlantı zayıf: son değişiklikler okunamadı. Ekran eski olabilir."); }
+        scheduleRender();
+      });
   }
 }
 // Giriş ve yetki ekranları: solda marka paneli, sağda form. Yan menü / alt menü gizli.

@@ -10,10 +10,20 @@
 [build.environment]
   NODE_VERSION = "22"
 
-# Temel güvenlik başlıkları
+# Güvenlik başlıkları. CSP: sadece kendi dosyalarımız, Google Fonts ve Supabase (*.supabase.co, realtime için wss).
+# Yeni bir dış adres eklenirse (ör. kendi Supabase alan adı) connect-src'ye yazılmalı.
 [[headers]]
   for = "/*"
   [headers.values]
+    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co wss://*.supabase.co; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+    Strict-Transport-Security = "max-age=31536000; includeSubDomains"
     X-Frame-Options = "DENY"
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=()"
+
+# Vite dosya adlarında içerik özeti var; uzun süre önbelleğe alınabilir.
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"

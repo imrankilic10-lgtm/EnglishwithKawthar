@@ -40,20 +40,25 @@ export function register(m){
 export async function save(col, id, data){
   if (!ctx.db){ toast("Kayıt yapılamadı: veri bağlantısı yok."); return false; }
   try { await ctx.db.save(col, id, JSON.parse(JSON.stringify(data))); return true; }
-  catch(e){ toast(e?.code === "forbidden" ? "Bu kaydı değiştirme yetkin yok." : "Kayıt yapılamadı. İnternet bağlantını kontrol edip tekrar dene."); return false; }
+  catch(e){ toast(e?.code === "forbidden" ? "Bu kaydı değiştirme yetkin yok." : e?.code === "in-use" ? "Kaydedilemedi: bağlı olduğu kayıt bulunamadı. Sayfayı yenileyip tekrar dene."
+    : "Kayıt yapılamadı. İnternet bağlantını kontrol edip tekrar dene.", { error: true }); return false; }
 }
 export async function remove(col, id){
   if (!ctx.db) return false;
   try { await ctx.db.remove(col, id); return true; }
-  catch(e){ toast(e?.code === "forbidden" ? "Bunu silme yetkin yok." : "Silinemedi, tekrar dene."); return false; }
+  catch(e){ toast(e?.code === "forbidden" ? "Bunu silme yetkin yok." : e?.code === "in-use" ? "Silinemez: bu kayda bağlı başka kayıtlar (ödeme, satış, ders) var."
+    : "Silinemedi, tekrar dene.", { error: true }); return false; }
 }
 export const strip = d => { const { id, ...rest } = d; return rest; };
 
 // ---------- bildirim ----------
-export function toast(msg){
+// Hata bildirimi daha uzun kalır ve dokununca kapanır; ardından gelen başarı bildirimi hatayı hemen ezmez.
+export function toast(msg, { error = false } = {}){
   const r = document.getElementById("toastRoot");
-  r.innerHTML = `<div class="toast" role="status">${esc(msg)}</div>`;
-  clearTimeout(toast.t); toast.t = setTimeout(() => { r.innerHTML = ""; }, 2600);
+  if (!error && toast.errUntil > Date.now()) return;
+  r.innerHTML = `<div class="toast ${error ? "err-toast" : ""}" role="${error ? "alert" : "status"}">${esc(msg)}</div>`;
+  if (error){ toast.errUntil = Date.now() + 2500; r.firstChild.onclick = () => { r.innerHTML = ""; toast.errUntil = 0; }; }
+  clearTimeout(toast.t); toast.t = setTimeout(() => { r.innerHTML = ""; }, error ? 7000 : 2600);
 }
 
 // ---------- çizim ----------

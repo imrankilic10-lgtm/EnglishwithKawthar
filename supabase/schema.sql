@@ -40,7 +40,8 @@ create or replace function public.my_role() returns text
   as $$ select p.role from public.profiles p
           join auth.users u on u.id = p.user_id
           join public.allowed_emails a on lower(a.email) = lower(u.email)
-         where p.user_id = auth.uid() $$;
+         where p.user_id = auth.uid()
+           and u.email_confirmed_at is not null $$;   -- doğrulanmamış (başkasının açtığı) hesap yetki alamaz
 
 create or replace function public.my_teacher_name() returns text
   language sql stable security definer set search_path = public
@@ -111,6 +112,7 @@ create table if not exists public.enrollments (
   pay_amount        numeric,
   pay_due_day       integer,
   pay_package_hours numeric,
+  pay_overrides     jsonb,   -- { "2026-11": 3500 } o dönemin farklı tutarı (0 = ödeme yok)
   start_date        date,
   active            boolean not null default true, -- dersi bıraktıysa false
   updated_at        timestamptz not null default now()
@@ -202,6 +204,27 @@ create table if not exists public.sales (
 alter table public.sales alter column student_id drop not null;
 alter table public.sales add column if not exists buyer_name  text not null default '';
 alter table public.sales add column if not exists buyer_phone text not null default '';
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'sales_buyer')
+  then alter table public.sales add constraint sales_buyer check (student_id is not null or buyer_name <> ''); end if;
+end $$;
+-- Tablo eski haliyle kurulduysa: döneme özel tutarlar
+alter table public.enrollments add column if not exists pay_overrides jsonb;
+
+-- ---------- veri biçimi kuralları (bozuk veri ekrana zararlı içerik olarak basılamasın) ----------
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'classes_color_ok') then
+    alter table public.classes add constraint classes_color_ok
+      check (color in ('pembe','turuncu','lila','mavi','yesil','sari','somon','turkuaz','gri')) not valid; end if;
+  if not exists (select 1 from pg_constraint where conname = 'extras_time_ok') then
+    alter table public.extras add constraint extras_time_ok
+      check (start_time ~ '^[0-9]{2}:[0-9]{2}$' and end_time ~ '^[0-9]{2}:[0-9]{2}$') not valid; end if;
+  if not exists (select 1 from pg_constraint where conname = 'events_time_ok') then
+    alter table public.events add constraint events_time_ok check (start ~ '^[0-9]{2}:[0-9]{2}$') not valid; end if;
+  if not exists (select 1 from pg_constraint where conname = 'payments_period_ok') then
+    alter table public.payments add constraint payments_period_ok
+      check (period is null or period ~ '^[0-9]{4}-[0-9]{2}(-[0-9]{2})?$') not valid; end if;
+end $$;
 
 -- Ayarlar (tek satır: id = 'main'): ders türleri, hocalar, varsayılan ücretler.
 create table if not exists public.settings (
@@ -223,7 +246,7 @@ create index if not exists sales_product_idx on public.sales(product_id);
 create index if not exists sales_student_idx on public.sales(student_id);
 
 create or replace function public.touch_updated_at() returns trigger
-  language plpgsql as $$ begin new.updated_at = now(); return new; end $$;
+  language plpgsql set search_path = public as $$ begin new.updated_at = now(); return new; end $$;
 
 do $$ declare t text; begin
   foreach t in array array['classes', 'students', 'enrollments', 'payments', 'events', 'extras', 'settings', 'notes', 'products', 'sales'] loop

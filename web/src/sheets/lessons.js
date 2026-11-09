@@ -3,10 +3,9 @@ import { S, D, UI, save, remove, strip, toast, openSheet, closeSheet, drawSheet 
 import { ATTEND, LESSON_TYPES, evId } from "../domain.js";
 import { esc, uid } from "../lib/format.js";
 import { fmtDate, fmtDateLong, toMin, fromMin, isDate, isTime, wd } from "../lib/dates.js";
-import { chip, shHead, typeTag, classOptions } from "../ui.js";
+import { chip, shHead, typeTag, classOptions, lessonData } from "../ui.js";
 
 const ATTEND_SHORT = { geldi: "Geldi", sayilir: "Gelmedi<br>sayılsın", sayilmaz: "Gelmedi<br>sayılmasın" };
-const lessonData = l => `data-c="${l.classId}" data-date="${l.date}" data-s="${l.start}" data-x="${l.extraId || ""}"`;
 
 // Günlük kullanımın ana parçası: ders programdan otomatik gelir, sadece istisna işaretlenir.
 export function lessonCard(l, { detail = false } = {}){
@@ -31,6 +30,15 @@ export function lessonCard(l, { detail = false } = {}){
     ${l.note ? `<div class="hint">${esc(l.note)}</div>` : ""}
     ${body}
   </div>`;
+}
+
+// Aynı derse ait yazmalar sırayla çalışır ve her biri EN GÜNCEL veriden hesaplanır
+// (hızlı art arda iki "gelmedi" işaretinde ikincisi birincisini silmesin).
+const queues = new Map();
+function serial(key, fn){
+  const run = (queues.get(key) || Promise.resolve()).then(fn, fn);
+  queues.set(key, run.catch(() => {}));
+  return run;
 }
 
 // Boş istisna kaydı biriktirme: iptal yoksa ve herkes geldiyse kaydı sil.
@@ -99,16 +107,17 @@ export const sheets = { lesson: shLesson, extraForm: shExtraForm };
 export const actions = {
   absentSet: t => { if (t.getAttribute("aria-pressed") !== "true") return setAbsent(t.dataset, t.dataset.v); },
   lesson: t => openSheet({ type: "lesson", classId: t.dataset.c, date: t.dataset.date, start: t.dataset.s, extraId: t.dataset.x || null }),
-  async cancel(t){
+  cancel(t){
     const { c, date, s, x } = t.dataset;
-    if (x){
+    if (x) return serial("x:" + x, async () => {
       const ex = S.extras[x]; if (!ex) return;
       if (await save("extras", x, { ...strip(ex), cancelled: !ex.cancelled })) toast(ex.cancelled ? "İptal geri alındı." : "Ders iptal edildi.");
-      return;
-    }
+    });
     const id = evId(c, date, s);
-    const ev = S.events[id] || { classId: c, date, start: s, cancelled: false, absent: {} };
-    if (await saveEvent(id, { ...strip(ev), cancelled: !ev.cancelled })) toast(ev.cancelled ? "İptal geri alındı." : "Ders iptal edildi. Kimsenin hakkından düşmeyecek.");
+    return serial("e:" + id, async () => {
+      const ev = S.events[id] || { classId: c, date, start: s, cancelled: false, absent: {} };
+      if (await saveEvent(id, { ...strip(ev), cancelled: !ev.cancelled })) toast(ev.cancelled ? "İptal geri alındı." : "Ders iptal edildi. Kimsenin hakkından düşmeyecek.");
+    });
   },
   newExtra(t){
     const date = t.dataset.date || D.today(); const classId = t.dataset.c || "";
@@ -120,12 +129,15 @@ export const actions = {
 };
 
 // Bir öğrencinin bir dersteki durumu: geldi | sayilir | sayilmaz
-async function setAbsent({ c, date, s, x, st }, value){
+function setAbsent({ c, date, s, x, st }, value){
   const apply = ev => { const absent = { ...(ev.absent || {}) }; if (value === "geldi") delete absent[st]; else absent[st] = value; return { ...strip(ev), absent }; };
-  let ok;
-  if (x){ const ex = S.extras[x]; if (!ex) return; ok = await save("extras", x, apply(ex)); }
-  else { const id = evId(c, date, s); ok = await saveEvent(id, apply(S.events[id] || { classId: c, date, start: s, cancelled: false, absent: {} })); }
-  if (ok) toast(value === "geldi" ? "Geldi olarak işaretlendi." : `${ATTEND[value]} olarak işaretlendi.`);
+  const id = x ? null : evId(c, date, s);
+  return serial(x ? "x:" + x : "e:" + id, async () => {
+    let ok;
+    if (x){ const ex = S.extras[x]; if (!ex) return; ok = await save("extras", x, apply(ex)); }
+    else ok = await saveEvent(id, apply(S.events[id] || { classId: c, date, start: s, cancelled: false, absent: {} }));
+    if (ok) toast(value === "geldi" ? "Geldi olarak işaretlendi." : `${ATTEND[value]} olarak işaretlendi.`);
+  });
 }
 
 export const changes = {

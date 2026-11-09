@@ -37,6 +37,7 @@ export const mappers = {
         rate: Number(d.rate) || 0, rate_unit: d.rateUnit || "saat",
         pay_mode: p.mode || "aylik", pay_amount: numOrNull(p.amount), pay_due_day: numOrNull(p.dueDay),
         pay_package_hours: numOrNull(p.packageHours),
+        pay_overrides: p.overrides && Object.keys(p.overrides).length ? p.overrides : null,
         start_date: d.startDate || null, active: d.active !== false,
       };
     },
@@ -44,7 +45,7 @@ export const mappers = {
       id: r.id, studentId: r.student_id, classId: r.class_id || "",
       teacher: r.teacher, teacherShare: Number(r.teacher_share),
       rate: Number(r.rate), rateUnit: r.rate_unit,
-      pay: clean({ mode: r.pay_mode, amount: opt(r.pay_amount), dueDay: opt(r.pay_due_day), packageHours: opt(r.pay_package_hours) }),
+      pay: clean({ mode: r.pay_mode, amount: opt(r.pay_amount), dueDay: opt(r.pay_due_day), packageHours: opt(r.pay_package_hours), overrides: r.pay_overrides || undefined }),
       startDate: r.start_date || "", active: r.active,
     }),
   },

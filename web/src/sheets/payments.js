@@ -23,29 +23,32 @@ function shPayPick(){
 }
 
 // Seçilebilecek dönemler: ödenmemiş geçmiş dönemler + önümüzdeki birkaç dönem. Ödenmişler kapalı görünür.
+// Kayan pencere: baştaki eski ve ödenmiş dönemler atlanır (bağlam için biri kalır), sayaç ondan sonra başlar;
+// böylece yıllardır devam eden kayıtlarda da bugünün dönemi listede olur.
 function periodOptions(e){
-  const out = []; let future = 0; const limit = addDays(D.today(), 7);
+  const out = []; let prev = null, future = 0; const limit = addDays(D.today(), 7);
   for (const x of D.periods(e)){
+    const isFuture = x.baseDue > limit;
+    if (!out.length && x.done && !isFuture){ prev = x; continue; }
+    if (!out.length && prev) out.push(prev);
     out.push(x);
-    if (x.dueDate > limit) future++;
-    if (future >= 3 || out.length > 36) break;
+    if (isFuture && ++future >= 3) break;
+    if (out.length > 60) break;
   }
-  // Çok eski ve ödenmiş dönemleri gösterme.
-  const firstOpen = out.findIndex(x => !x.done);
-  return out.slice(Math.max(0, firstOpen - 1));
+  return out;
 }
 const periodInfo = (e, period) => { for (const x of D.periods(e)){ if (x.period === period) return x; if (x.period > period) break; } return null; };
 const periodLabel = (mode, period) => mode === "aylik" ? monthLabel(period) : `${fmtDate(period)} haftası`;
 // Kısmi ödemede kalanın varsayılan son günü: dönemin son günü (geçtiyse bugün).
 const restDefault = (e, period) => { const end = e.pay?.mode === "haftalik" ? addDays(period, 6) : monthEnd(period); return end < D.today() ? D.today() : end; };
 const optNote = o => o.done ? " (ödendi)" : o.paid ? ` (${TL(o.amount)} kaldı)` : o.dueDate < D.today() ? " (gecikti)" : "";
-const paidHint = o => o?.paid ? `Bu dönem için daha önce <strong class="num">${TL(o.paid)}</strong> alındı · kalan <strong class="num">${TL(o.amount)}</strong>` : "";
+const paidHint = o => o?.paid ? `${esc(o.label || "Bu ay")} için daha önce <strong class="num">${TL(o.paid)}</strong> alındı · kalan <strong class="num">${TL(o.amount)}</strong>` : "";
 
 function shPayForm(){
   const sh = UI.sheet; const st = S.students[sh.studentId]; if (!st) return null;
   const enrs = payableEnrollments(st.id);
   const e = S.enrollments[sh.enrollmentId] && enrs.some(x => x.id === sh.enrollmentId) ? S.enrollments[sh.enrollmentId] : enrs[0];
-  if (!e) return `${shHead("Ödeme al")}<div class="panel">${empty(`${esc(st.name)} için ders kaydı yok. Önce profilinden “+ Ders ekle” ile bir derse kaydet.`)}</div>`;
+  if (!e) return `${shHead("Ödeme al")}<div class="panel">${empty(`${esc(st.name)} henüz bir derse kayıtlı değil. Önce profilinden “+ Ders ekle” ile bir derse kaydet.`)}</div>`;
   const r = D.status(e);
   const mode = r.mode;
   let periodField = "", partField = "", amount = r.amount;
@@ -57,14 +60,14 @@ function shPayForm(){
     const so = opts.find(o => o.period === sel);
     amount = so?.amount ?? r.amount;
     periodField = `<label class="f">${mode === "aylik" ? "Hangi ay için" : "Hangi hafta için"}<select id="p_period" data-change="payPeriod">${opts.map(o =>
-      `<option value="${o.period}" data-rest="${o.amount}" data-paid="${o.paid}" data-due="${restDefault(e, o.period)}" ${o.period === sel ? "selected" : ""} ${o.done ? "disabled" : ""}>${esc(o.label)}${optNote(o)}</option>`).join("")}</select></label>
+      `<option value="${o.period}" data-label="${esc(o.label)}" data-rest="${o.amount}" data-paid="${o.paid}" data-due="${restDefault(e, o.period)}" ${o.period === sel ? "selected" : ""} ${o.done ? "disabled" : ""}>${esc(o.label)}${optNote(o)}</option>`).join("")}</select></label>
       <div class="hint" id="paidHint" ${so?.paid ? "" : "hidden"}>${paidHint(so)}</div>`;
     // Tutar dönemin kalanından azsa sorulur: kalan sonra mı ödenecek, yoksa dönem bu tutarla mı kapanacak?
     partField = `<div class="partbox" id="partBox" hidden>
       <div id="partText"></div>
       <div class="seg col">
-        <label><input type="radio" name="p_part" value="rest" data-change="payPart" checked><span class="grow">Kalanı sonra ödenecek</span></label>
-        <label><input type="radio" name="p_part" value="close" data-change="payPart"><span class="grow">Bu dönem için bu kadar alınacak (indirim vb.)</span></label>
+        <label><input type="radio" name="p_part" value="rest" data-change="payPart" checked><span class="grow">Kalanını sonra ödeyecek</span></label>
+        <label><input type="radio" name="p_part" value="close" data-change="payPart"><span class="grow">Bu kadar yeterli, kalanı istenmeyecek (indirim vb.)</span></label>
       </div>
       <label class="f" id="restDueF">Kalanın son günü<input id="p_restdue" type="date" value="${sel ? restDefault(e, sel) : ""}"></label>
     </div>`;
@@ -111,9 +114,9 @@ function syncPayForm(){
   const o = $("#p_period")?.selectedOptions[0], box = $("#partBox"); if (!o || !box) return;
   const rest = Number(o.dataset.rest) || 0, paid = Number(o.dataset.paid) || 0;
   $("#paidHint").hidden = !paid;
-  if (paid) $("#paidHint").innerHTML = paidHint({ paid, amount: rest });
+  if (paid) $("#paidHint").innerHTML = paidHint({ paid, amount: rest, label: o.dataset.label });
   box.hidden = !(amt > 0 && amt < rest);
-  if (!box.hidden) $("#partText").innerHTML = `Bu dönem için beklenen <strong class="num">${TL(rest)}</strong>, <strong class="num">${TL(rest - amt)}</strong> eksik kalıyor.`;
+  if (!box.hidden) $("#partText").innerHTML = `${esc(o.dataset.label || "Bu ay")} için <strong class="num">${TL(rest)}</strong> bekleniyor; <strong class="num">${TL(rest - amt)}</strong> eksik. Kalan ne olacak?`;
   $("#restDueF").hidden = document.querySelector("input[name=p_part]:checked")?.value !== "rest";
 }
 
@@ -151,7 +154,7 @@ export const submits = {
     } else {
       rec.period = $("#p_period").value;
       const info = periodInfo(e, rec.period);
-      if (!info || info.done) return err("Bu dönem zaten ödenmiş.");
+      if (!info || info.done) return err(`${info?.label || "Bu ay"} zaten ödenmiş.`);
       // Dönemin kalanından az ödendiyse: "kalanı sonra" seçiliyse dönem açık kalır (kısmi), değilse bu tutarla kapanır.
       if (amount < info.amount && document.querySelector("input[name=p_part]:checked")?.value === "rest"){
         const rd = $("#p_restdue").value;

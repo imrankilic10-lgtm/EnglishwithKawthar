@@ -1,15 +1,14 @@
 // Öğrenci profili, yeni öğrenci formu (kişi + ilk ders kaydı), kişi düzenleme, ders kaydı ekleme/düzenleme.
-import { S, D, UI, save, remove, toast, openSheet, drawSheet } from "../app.js";
+import { S, D, UI, save, remove, strip, toast, openSheet, drawSheet } from "../app.js";
 import { PAYMODES, OWNER, isOwner } from "../domain.js";
 import { esc, TL, fmtH, uid, lower } from "../lib/format.js";
 import { addDays, wd, fmtDate, fmtDateYear, fmtDateLong, DAYS, DAYS_S, MONTHS, isDate } from "../lib/dates.js";
-import { chip, empty, shHead, duePill, attendPill, typeTag, payDesc, modeLabel, rateText, teacherText, unitLabel, classOptions, packageText, avatar, ticket } from "../ui.js";
+import { chip, empty, shHead, duePill, attendPill, typeTag, payDesc, modeLabel, rateText, teacherText, unitLabel, classOptions, packageText, avatar, ticket, lessonData } from "../ui.js";
 
 const MONTHS_S = MONTHS.map(m => m.slice(0, 3));
 
 const $ = s => document.querySelector(s);
 const slotsText = cls => (cls?.slots || []).length ? cls.slots.map(s => `${DAYS[s.day]} ${s.start}–${s.end}`).join(" · ") : "Programda saati yok";
-const lessonData = l => `data-c="${l.classId}" data-date="${l.date}" data-s="${l.start}" data-x="${l.extraId || ""}"`;
 
 // ---------- profil ----------
 // Ödeme şeridi: eğitim yılının ayları küçük kareler halinde (ödeme tablosuyla aynı renk ve hesap).
@@ -67,11 +66,11 @@ function exceptionsSection(st, enrs){
   const items = enrs.flatMap(e => D.lessonsOfEnrollment(e, e.startDate || addDays(t, -120), addDays(t, 60))
     .filter(l => l.cancelled || l.absent[st.id] || l.type !== "normal").map(l => ({ l, e })))
     .sort((a, b) => b.l.date.localeCompare(a.l.date));
-  return `<section class="panel stack" style="gap:6px"><h3>Ders istisnaları ve telafi / ekstra dersler</h3>
+  return `<section class="panel stack" style="gap:6px"><h3>Gelmediği, iptal olan ve telafi / ekstra dersler</h3>
     ${items.length ? `<div class="list">${items.map(({ l }) => `<button class="row" data-act="lesson" ${lessonData(l)}>
       <span class="main"><span class="name">${fmtDate(l.date)} · ${l.start}</span><span class="sub chips">${chip(l.classId)}${typeTag(l)}</span></span>
       <span class="side">${attendPill(D.attendanceOf(l, st.id), !D.isDone(l))}</span></button>`).join("")}</div>`
-      : empty("İstisna yok. Bütün dersler programa göre yapıldı.")}</section>`;
+      : empty("Gelmediği ya da iptal olan ders yok. Bütün dersler programa göre yapıldı.")}</section>`;
 }
 
 function paymentsSection(st){
@@ -94,7 +93,7 @@ function shProfile(){
   const phone = (st.phone || "").replace(/[^\d+]/g, "");
   const tab = UI.sheet.ptab || "dersler";
   const pays = D.paymentsOfStudent(st.id).length;
-  const tabs = [["dersler", `Dersler (${current.length})`], ["odemeler", `Ödemeler (${pays})`], ["istisna", "İstisnalar"]];
+  const tabs = [["dersler", `Dersler (${current.length})`], ["odemeler", `Ödemeler (${pays})`], ["istisna", "Gelmedi / iptal"]];
   return `${shHead(esc(st.name), `<button class="btn sm" data-act="editStudent" data-id="${st.id}">Düzenle</button>`)}
     <section class="panel pcard">
       <div class="pc-top">${avatar(st.name, current[0]?.classId || enrs[0]?.classId, "lg")}
@@ -283,8 +282,15 @@ export const submits = {
 
     if (sh.id){
       const old = S.students[sh.id]; const active = $("#f_active").checked;
+      const back = old.active === false && active;
+      const t = D.today(), restart = back ? D.enrollmentsOf(sh.id).filter(e => e.active !== false && (e.startDate || "") < t) : [];
+      if (restart.length && !sh.reactOk){
+        sh.reactOk = true;
+        return err(`${name} yeniden aktif oluyor. Devam eden ${restart.length} ders kaydının ödemeleri bugünden başlatılacak; ayrı kaldığı aylar borç yazılmaz. Onaylıyorsan tekrar Kaydet'e bas.`);
+      }
       if (await save("students", sh.id, { ...person, active })){
-        toast(old.active !== false && !active ? `${name} pasife alındı. Geçmiş kayıtları korunuyor.` : "Öğrenci güncellendi.");
+        for (const e of restart) await save("enrollments", e.id, { ...strip(e), startDate: t });
+        toast(old.active !== false && !active ? `${name} pasife alındı. Geçmiş kayıtları korunuyor.` : back ? `${name} yeniden aktif. Ödemeler bugünden başlıyor.` : "Öğrenci güncellendi.");
         openSheet({ type: "profile", id: sh.id });
       }
       return;
@@ -298,7 +304,7 @@ export const submits = {
       return err(`“${same.name}” adında bir öğrenci zaten var${same.active === false ? " (pasif)" : ""}. Aynı kişiyse bunu kapatıp onun profilinden “+ Ders ekle”yi kullan. Farklı biriyse tekrar Kaydet'e bas.`);
     }
     const classId = await ensureClass(enr.classId, name); if (!classId) return;
-    const sid = uid("s"), eid = uid("e");
+    const sid = (sh.sid ||= uid("s")), eid = (sh.eid ||= uid("e"));   // tekrar denemede aynı kişi/kayıt
     if (!(await save("students", sid, { ...person, active: true }))) return;
     if (!(await save("enrollments", eid, { ...enr, classId, studentId: sid, startDate, active: true }))) return err("Öğrenci kaydedildi ama ders kaydı yapılamadı. Profilinden “+ Ders ekle” ile tekrar dene.");
     toast(`${name} eklendi.`);
@@ -315,7 +321,16 @@ export const submits = {
     const classId = await ensureClass(enr.classId, st.name); if (!classId) return;
     const id = sh.id || uid("e");
     const active = old ? $("#f_eactive").checked : true;
-    if (await save("enrollments", id, { ...enr, classId, studentId, startDate, active })){
+    // Ödeme tipi değişti ya da kayıt yeniden açıldı ama başlangıç tarihi aynı: eski dönemler borç görünür.
+    // Başlangıcı bugüne çek ve onay iste (eski ödemeler geçmişte kalır).
+    const modeChanged = old && (old.pay?.mode || "aylik") !== enr.pay.mode, reopened = old && old.active === false && active;
+    if ((modeChanged || reopened) && startDate === old.startDate && startDate < D.today()){
+      $("#f_estart").value = D.today();
+      return err(`${modeChanged ? "Ödeme tipi değişti" : "Kayıt yeniden açılıyor"}: yeni düzen bugünden başlasın diye başlangıç tarihini bugün yaptım (aradaki dönemler borç yazılmaz). Doğruysa tekrar Kaydet'e bas; farklıysa tarihi değiştir.`);
+    }
+    // Döneme özel tutarlar (pay.overrides) formda yok: düzenlemede korunur.
+    const pay = old?.pay?.overrides && enr.pay.mode === (old.pay.mode || "aylik") ? { ...enr.pay, overrides: old.pay.overrides } : enr.pay;
+    if (await save("enrollments", id, { ...enr, pay, classId, studentId, startDate, active })){
       toast(old ? (old.active !== false && !active ? "Ders kaydı kapatıldı. Geçmişi korunuyor." : "Ders kaydı güncellendi.") : "Ders eklendi.");
       openSheet({ type: "profile", id: studentId });
     }

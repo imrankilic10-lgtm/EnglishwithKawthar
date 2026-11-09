@@ -1,5 +1,6 @@
 // Ayarlar (MVP): ders türleri + varsayılan ücretleri, öğretmenler + varsayılan payları, kullanıcı hesabı.
-import { S, D, ctx, save, strip, toast } from "../app.js";
+import { S, D, ctx, save, strip, toast, clock } from "../app.js";
+import { COLLECTIONS } from "../data/mappers.js";
 import { DEFAULT_KINDS, OWNER, isOwner } from "../domain.js";
 import { esc, lower } from "../lib/format.js";
 
@@ -25,9 +26,10 @@ function account(){
   if (ctx.db?.kind === "local") return `<p class="hint" style="margin:0">Demo modundasın: veriler yerel dosyadan okunuyor, değişiklikler kaydedilmez. Giriş ve şifre ayarları gerçek sürümde burada.</p>`;
   return `<dl class="kv"><dt>Hesap</dt><dd>${esc(S.user?.email || "–")}</dd><dt>Yetki</dt><dd>${S.user?.role === "admin" ? "Yönetici" : esc(S.user?.role || "–")}</dd></dl>
     <form id="pwForm" class="stack" novalidate style="gap:10px">
+      <label class="f">Mevcut şifre<input id="pw0" type="password" autocomplete="current-password"></label>
       <div class="fgrid"><label class="f">Yeni şifre<input id="pw1" type="password" autocomplete="new-password"></label>
         <label class="f">Yeni şifre (tekrar)<input id="pw2" type="password" autocomplete="new-password"></label></div>
-      <div id="pwErr" class="err" role="alert"></div>
+      <div id="formErr" class="err" role="alert"></div>
       <div class="toolbar"><button class="btn" type="submit">Şifreyi değiştir</button><button class="btn ghost" type="button" data-act="signOut">Çıkış yap</button></div>
     </form>`;
 }
@@ -58,6 +60,9 @@ export function vSettings(){
       <div id="formErr" class="err" role="alert"></div>
       <div class="toolbar"><button class="btn pri" type="submit">Ayarları kaydet</button>${draft ? `<button class="btn ghost" type="button" data-act="resetSettings">Değişiklikleri geri al</button>` : ""}</div>
     </form>
+    ${import.meta.env.VITE_SHARE === "1" ? "" : `<section class="panel stack" style="gap:10px"><h3>Yedek</h3>
+      <p class="hint" style="margin:0">Tüm verileri (öğrenciler, ödemeler, program, notlar, defterler) tek dosya olarak bilgisayarına indirir. Ayda bir indirip güvenli bir yerde saklaman önerilir. Dosyada kişisel bilgiler var; kimseyle paylaşma.</p>
+      <div><button class="btn" type="button" data-act="exportData">Verileri indir</button></div></section>`}
     <section class="panel stack" style="gap:10px"><h3>Kullanıcı hesabı</h3>${account()}</section>
   </div>`;
 }
@@ -78,6 +83,16 @@ export const actions = {
     draft.teachers.splice(Number(t.dataset.i), 1);
   },
   resetSettings(){ draft = null; typed = false; },
+  // Yedek: scripts/import-data.mjs ile geri yüklenebilen v2 biçimi.
+  exportData(){
+    const out = { version: 2, exportedAt: new Date().toISOString() };
+    for (const c of COLLECTIONS) out[c] = Object.fromEntries(Object.values(S[c] || {}).map(d => [d.id, strip(d)]));
+    const url = URL.createObjectURL(new Blob([JSON.stringify(out, null, 2)], { type: "application/json" }));
+    const a = Object.assign(document.createElement("a"), { href: url, download: `kawthar-yedek-${clock.today()}.v2.json` });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`Yedek indirildi (${Object.keys(S.payments).length} ödeme, ${Object.keys(S.students).length} kişi).`);
+  },
 };
 
 export const submits = {
@@ -99,19 +114,24 @@ export const submits = {
     const keep = draft; draft = null;
     if (!(await save("settings", "main", { kinds, teachers: teachers.map(({ orig, ...t }) => t) }))){ draft = keep; return; }
     // Adı değişen öğretmeni ders kayıtlarında ve ödemelerde de güncelle (hoca payları doğru kişide kalsın).
-    let n = 0;
+    let n = 0, fail = 0;
     for (const t of teachers) if (t.orig && t.orig !== t.name){
-      for (const e of Object.values(S.enrollments).filter(e => e.teacher === t.orig)){ await save("enrollments", e.id, { ...strip(e), teacher: t.name }); n++; }
-      for (const p of Object.values(S.payments).filter(p => p.teacher === t.orig)) await save("payments", p.id, { ...strip(p), teacher: t.name });
+      for (const e of Object.values(S.enrollments).filter(e => e.teacher === t.orig)){ if (await save("enrollments", e.id, { ...strip(e), teacher: t.name })) n++; else fail++; }
+      for (const p of Object.values(S.payments).filter(p => p.teacher === t.orig)){ if (!(await save("payments", p.id, { ...strip(p), teacher: t.name }))) fail++; }
     }
+    if (fail) return toast(`Ayarlar kaydedildi ama ${fail} kayıtta öğretmen adı güncellenemedi. İnternet bağlantını kontrol edip ayarları tekrar kaydet.`, { error: true });
     toast(n ? `Ayarlar kaydedildi. ${n} ders kaydında öğretmen adı güncellendi.` : "Ayarlar kaydedildi.");
   },
-  async pwForm(f){
-    const e = m => { document.getElementById("pwErr").textContent = m; };
-    const a = document.getElementById("pw1").value, b = document.getElementById("pw2").value;
-    if (a.length < 8) return e("Şifre en az 8 karakter olmalı.");
-    if (a !== b) return e("İki şifre aynı değil.");
-    try { await ctx.db.auth.updatePassword(a); f.reset(); e(""); toast("Şifre değiştirildi."); }
-    catch(x){ e("Şifre değiştirilemedi. Tekrar dene."); }
+  // Hata err() ile verilir (main.js formu yeniden çizmez, mesaj silinmez). Önce mevcut şifre doğrulanır.
+  async pwForm(f, err){
+    const cur = document.getElementById("pw0").value, a = document.getElementById("pw1").value, b = document.getElementById("pw2").value;
+    if (!cur) return err("Mevcut şifreni yaz.");
+    if (a.length < 10) return err("Yeni şifre en az 10 karakter olmalı.");
+    if (a !== b) return err("İki yeni şifre aynı değil.");
+    if (a === cur) return err("Yeni şifre eskisiyle aynı olamaz.");
+    try { await ctx.db.auth.verifyPassword(cur); }
+    catch { return err("Mevcut şifre yanlış."); }
+    try { await ctx.db.auth.updatePassword(a); f.reset(); toast("Şifre değiştirildi."); }
+    catch { return err("Şifre değiştirilemedi. İnternet bağlantını kontrol edip tekrar dene."); }
   },
 };

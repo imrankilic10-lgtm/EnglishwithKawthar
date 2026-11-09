@@ -6,9 +6,8 @@ import { COLORS } from "../domain.js";
 const COLOR_NAMES = { pembe: "pembe", turuncu: "turuncu", lila: "lila", mavi: "mavi", yesil: "yeşil", sari: "sarı", somon: "somon", turkuaz: "turkuaz", gri: "gri" };
 import { esc, uid } from "../lib/format.js";
 import { addDays, fmtDate, fmtDateLong, toMin, pad, DAYS } from "../lib/dates.js";
-import { chip, empty, shHead, duePill, typeTag, rateText, teacherText } from "../ui.js";
+import { chip, empty, shHead, duePill, typeTag, rateText, teacherText, lessonData } from "../ui.js";
 
-const lessonData = l => `data-c="${l.classId}" data-date="${l.date}" data-s="${l.start}" data-x="${l.extraId || ""}"`;
 
 function lessonSummary(l){
   if (l.cancelled) return `<span class="pill none">İptal</span>`;
@@ -40,6 +39,8 @@ function shClassForm(){
   const d = c || { name: "", kind: "grup", color: "mavi", capacity: "", slots: sh.slot ? [sh.slot] : [] };
   const slots = sh.slotsDraft || (sh.slotsDraft = JSON.parse(JSON.stringify(d.slots || [])));
   const n = c ? D.rosterOf(c.id).length : 0;
+  // Geçmişi olan (eski öğrencisi, yoklama istisnası ya da telafisi olan) ders silinemez: geçmiş kaybolmasın.
+  const hist = c && !n && (Object.values(S.enrollments).some(e => e.classId === c.id) || Object.values(S.events).some(v => v.classId === c.id) || Object.values(S.extras).some(v => v.classId === c.id));
   return `${shHead(c ? "Dersi düzenle" : "Yeni grup / ders")}
   <form id="clsForm" class="stack" novalidate>
     <label class="f">Ad<input id="c_name" value="${esc(sh.nameDraft ?? d.name)}" placeholder="ör. Rainbow ya da Özel – Ali"></label>
@@ -56,7 +57,7 @@ function shClassForm(){
     <p class="hint" style="margin:0">Buradaki saatler her hafta tekrar eder. Tek seferlik bir ders için “Telafi / ekstra ders” kullan.</p>
     <div id="formErr" class="err" role="alert"></div>
     <div class="toolbar"><button class="btn pri" type="submit">Kaydet</button><button class="btn" type="button" data-act="close">Vazgeç</button>
-      ${c ? (n ? `<span class="hint">Silmek için önce ${n} öğrenciyi başka derse taşı.</span>` : (sh.confirmDel ? `<span class="confirm">Ders silinsin mi? <button class="btn sm danger" type="button" data-act="delClass">Evet, sil</button></span>` : `<button class="btn ghost danger" type="button" data-act="askDelClass">Dersi sil</button>`)) : ""}</div>
+      ${c ? (n ? `<span class="hint">Silmek için önce ${n} öğrenciyi başka derse taşı.</span>` : hist ? `<span class="hint">Bu dersin geçmişi (eski öğrenci kayıtları, yoklamalar) olduğu için silinemez. Saatlerini kaldırırsan programda görünmez.</span>` : (sh.confirmDel ? `<span class="confirm">Ders silinsin mi? <button class="btn sm danger" type="button" data-act="delClass">Evet, sil</button></span>` : `<button class="btn ghost danger" type="button" data-act="askDelClass">Dersi sil</button>`)) : ""}</div>
   </form>`;
 }
 function captureClassDraft(){
@@ -94,11 +95,11 @@ export const actions = {
   async delClass(){ if (await remove("classes", UI.sheet.id)){ toast("Ders silindi."); closeSheet(); } },
   async pickClassForSlot(t){
     const sh = UI.sheet; const c = S.classes[t.dataset.id];
-    const sl = { day: sh.day, start: `${pad(sh.h)}:00`, end: `${pad(sh.h + 1)}:00` };
+    const sl = { day: sh.day, start: `${pad(sh.h)}:00`, end: sh.h >= 23 ? "23:59" : `${pad(sh.h + 1)}:00` };
     const { id, ...rest } = c;
     if (await save("classes", id, { ...rest, slots: [...(c.slots || []), sl] })){ toast(`${c.name} her hafta ${DAYS[sl.day]} ${sl.start} saatine eklendi.`); closeSheet(); }
   },
-  newClassForSlot(){ const sh = UI.sheet; openSheet({ type: "classForm", form: true, slot: { day: sh.day, start: `${pad(sh.h)}:00`, end: `${pad(sh.h + 1)}:00` } }); },
+  newClassForSlot(){ const sh = UI.sheet; openSheet({ type: "classForm", form: true, slot: { day: sh.day, start: `${pad(sh.h)}:00`, end: sh.h >= 23 ? "23:59" : `${pad(sh.h + 1)}:00` } }); },
 };
 
 const setSlot = el => { const d = UI.sheet?.slotsDraft; if (!d) return; d[Number(el.dataset.slot)][el.dataset.k] = el.dataset.k === "day" ? Number(el.value) : el.value; };

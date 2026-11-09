@@ -4,7 +4,8 @@
 // Veri modeli (v2):
 //   students/{id}     kişi: { name, parentName, phone, startDate, notes, active }
 //   enrollments/{id}  kişinin bir derse kaydı: { studentId, classId, teacher, teacherShare, rate, rateUnit,
-//                     pay: { mode: aylik|haftalik|paket, amount?, dueDay?, packageHours? }, startDate, active }
+//                     pay: { mode: aylik|haftalik|paket, amount?, dueDay?, packageHours?, overrides? }, startDate, active }
+//                     overrides: { dönem: tutar } — o dönemin tutarı farklıysa (ör. Kasım 7 ders = 3.500; 0 = o dönem ödeme yok)
 //   classes/{id}      { name, kind, color, capacity, slots: [{ day, start, end }] }
 //   payments/{id}     { studentId, enrollmentId, date, amount, mode, period?, hours?, label, note,
 //                     teacher, teacherCut, teacherPaid, teacherPaidDate?, partial?, restDue? }
@@ -113,17 +114,19 @@ export function createDomain(S, clock){
   // Aylık / haftalık ödeme dönemleri, kayıt tarihinden itibaren sırayla.
   // Dönem kapanır: ödenen toplam dönem tutarına ulaşınca ya da "kısmi" işaretsiz bir ödeme varsa (ör. indirimli ay).
   // Kısmi ödemede (partial) dönem açık kalır: kalan tutar beklenir, son günü ödemeyle girilen restDue olur.
+  // Dönem tutarı normalde pay.amount; pay.overrides[dönem] varsa o kullanılır. Tutarı 0 olan dönem (ders yok, ücretsiz) kapalı sayılır.
   // Dönem: { period, dueDate (kısmi ödemede kalanın son günü), baseDue (dönemin asıl son günü), label,
   //          full (dönem tutarı), paid, payments, done, amount (kalan; hiç ödenmediyse tamamı) }
   function* periods(e){
     const p = e.pay || {}; const mode = p.mode || "aylik"; const start = e.startDate || today();
     const byPeriod = new Map();
     for (const x of paymentsOfEnr(e.id)) if (x.period){ if (!byPeriod.has(x.period)) byPeriod.set(x.period, []); byPeriod.get(x.period).push(x); }
-    const full = Number(p.amount) || 0;
+    const base = Number(p.amount) || 0, ov = p.overrides || {};
     const item = (period, dueDate, label) => {
+      const full = ov[period] != null && ov[period] !== "" ? Number(ov[period]) || 0 : base;
       const pays = byPeriod.get(period) || [];
       const paid = pays.reduce((a, x) => a + (Number(x.amount) || 0), 0);
-      const done = pays.length > 0 && (paid >= full || pays.some(x => !x.partial));
+      const done = full <= 0 || (pays.length > 0 && (paid >= full || pays.some(x => !x.partial)));
       const rest = done ? null : pays.map(x => x.partial && x.restDue).filter(Boolean).sort().pop();
       return { period, dueDate: rest && rest > dueDate ? rest : dueDate, baseDue: dueDate, label, full, paid, payments: pays, done,
         amount: done ? full : Math.max(0, full - paid) };
@@ -161,7 +164,8 @@ export function createDomain(S, clock){
     return "ok";
   }
 
-  // Sıradaki (en eski) ödenmemiş dönem.
+  // Sıradaki ödenmemiş dönem = son günü EN ERKEN olan açık dönem.
+  // (Kısmi ödemede kalanın son günü ileri atılabildiği için "ilk açık dönem" her zaman en acil olan değildir.)
   function status(e){
     const p = e.pay || {}; const mode = p.mode || "aylik";
     let r = { mode, dueDate: null, amount: 0, period: null, periodLabel: "", hours: 0 };
@@ -174,7 +178,12 @@ export function createDomain(S, clock){
       const done = hoursDone(e);
       r = { ...r, dueDate: due, amount: pk * (Number(e.rate) || 0), hours: pk, periodLabel: `${pk} saatlik paket`, remaining: paidH - done, paidH, done };
     } else {
-      for (const x of periods(e)) if (!x.done){ r = { ...r, dueDate: x.dueDate, amount: x.amount, paid: x.paid, period: x.period, periodLabel: x.label }; break; }
+      let best = null;
+      for (const x of periods(e)){
+        if (best && x.baseDue > best.dueDate) break;             // bundan sonrakilerin son günü daha geç
+        if (!x.done && (!best || x.dueDate < best.dueDate)) best = x;
+      }
+      if (best) r = { ...r, dueDate: best.dueDate, amount: best.amount, paid: best.paid, period: best.period, periodLabel: best.label };
     }
     r.level = levelOf(r.dueDate);
     return r;
@@ -185,8 +194,8 @@ export function createDomain(S, clock){
     if (mode === "paket"){ const r = status(e); return r.dueDate && r.dueDate <= until ? [r] : []; }
     const out = [];
     for (const x of periods(e)){
-      if (x.dueDate > until) break;
-      if (!x.done) out.push({ mode, dueDate: x.dueDate, amount: x.amount, paid: x.paid, period: x.period, periodLabel: x.label, level: levelOf(x.dueDate) });
+      if (x.baseDue > until) break;                                // dönemler asıl son güne göre sıralı
+      if (!x.done && x.dueDate <= until) out.push({ mode, dueDate: x.dueDate, amount: x.amount, paid: x.paid, period: x.period, periodLabel: x.label, level: levelOf(x.dueDate) });
     }
     return out;
   }
@@ -311,7 +320,7 @@ export function createDomain(S, clock){
   function teachers(){
     const m = new Map();
     (settings().teachers || []).forEach(t => t.name && m.set(t.name, { name: t.name, share: Number(t.share) || 0 }));
-    Object.values(S.enrollments).forEach(e => e.teacher && !m.has(e.teacher) && m.set(e.teacher, { name: e.teacher, share: 0 }));
+    activeEnrollments().forEach(e => e.teacher && !m.has(e.teacher) && m.set(e.teacher, { name: e.teacher, share: 0 }));
     return [...m.values()].sort(byName);
   }
 

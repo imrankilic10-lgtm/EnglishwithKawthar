@@ -1,23 +1,22 @@
 // Bugün: uygulama veri yığmaz, ne yapılacağını söyler.
 //   Selam + tarih → "Sıradaki ders" kartı (günün cetveli: bugünün dersleri saat şeridinde, şu an çizgisi)
 //   → "Bugün yapılacaklar" (hatırlatma gönder, ödeme al, hocaya gönder; iş bitince listeden kendiliğinden düşer)
-//   → ay özeti (tek çubuk) → bugünün dersleri, yaklaşan dersler, ay ay tahsilat.
+//   → ay özeti (tek çubuk) → bugünün dersleri, yaklaşan dersler.
+// Sade tutulur (9 Kasım): ay ay grafik ve net kazanç Ödemeler'de (listenin altında), Bugün'de yok.
 // Renk kuralı: renk yalnızca anlam taşır (mor: sıradaki iş, kırmızı: gecikmiş, turuncu: bekliyor).
 import { S, D, clock } from "../app.js";
 import { OWNER } from "../domain.js";
 import { esc, TL } from "../lib/format.js";
 import { addDays, parse, wd, toMin, daysBetween, DAYS, DAYS_S, MONTHS, pad } from "../lib/dates.js";
-import { stackedBars, SERIES } from "../charts.js";
-import { avatar, ticket, teacherText } from "../ui.js";
-import { paymentRows, monthNet } from "./payments.js";
+import { SERIES } from "../charts.js";
+import { avatar, ticket, teacherText, lessonData } from "../ui.js";
+import { paymentRows } from "./payments.js";
 import { lateByStudent, unpaidCuts } from "../sheets/quick.js";
 
 const TASK_LIMIT = 5, NEXT_LIMIT = 5;
-const lessonData = l => `data-c="${l.classId}" data-date="${l.date}" data-s="${l.start}" data-x="${l.extraId || ""}"`;
 const names = l => D.participants(l).map(p => p.st.name).join(", ") || "Öğrenci yok";
 // Dil okulu: selam İngilizce, el yazısıyla.
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"; };
-const shiftMonth = (key, n) => { let [y, m] = key.split("-").map(Number); m += n; while (m > 12){ m -= 12; y++; } while (m < 1){ m += 12; y--; } return `${y}-${pad(m)}`; };
 const card = (cls, title, aside, body) =>
   `<section class="card ${cls}"><header class="card-h"><h3>${title}</h3>${aside || ""}</header>${body}</section>`;
 const count = n => `<span class="card-n">${n}</span>`;
@@ -128,7 +127,6 @@ function monthCard(m, v){
   return card("b-month", `${MONTHS[mm - 1]} ${y}`, `<span class="card-n">%${got} alındı</span>`, total ? `
     <div class="mbar" role="img" aria-label="${SERIES.map(s => `${s.label} ${TL(v[s.key])}`).join(", ")}">${seg}</div>
     <div class="mleg">${SERIES.map(s => `<span><i style="background:${s.color}"></i>${s.label}<b class="num">${TL(v[s.key])}</b></span>`).join("")}</div>
-    ${(n => `<div class="mnet"><span>Kevser Hanım'a kalan (net)</span><b class="num">${TL(n.netNow)}</b><small>Hepsi ödenince <b class="num">${TL(n.netAll)}</b></small></div>`)(monthNet(m))}
     <button class="more" data-act="goPayments">Ödemeler →</button>`
     : `<p class="empty">Bu ay için ödeme ya da bekleyen ödeme yok.</p>`);
 }
@@ -144,11 +142,6 @@ export function vDashboard(){
   const rows = paymentRows(m);
   const sum = st => rows.filter(x => x.status === st).reduce((a, x) => a + x.amount, 0);
   const statusNow = { alinan: sum("odendi"), bekliyor: sum("bekliyor"), gecikti: sum("gecikti") };
-  const months = [-2, -1, 0, 1, 2].map(n => shiftMonth(m, n)).map(key => {
-    const s = D.monthSummary(key); const [y, mm] = key.split("-").map(Number);
-    return { label: MONTHS[mm - 1].slice(0, 3), full: `${MONTHS[mm - 1]} ${y}`, current: key === m,
-      values: { alinan: s.alinan, bekliyor: s.bekliyor, gecikti: s.gecikti } };
-  });
   const say = [held.length ? `Bugün ${held.length} ders var` : "Bugün ders yok", cancelled ? `${cancelled} iptal` : ""].filter(Boolean).join(" · ");
 
   const lessonsBody = L.length ? `<div class="hlist">${L.map(l => `<button class="hrow ${l.cancelled ? "dim" : ""}" data-act="lesson" ${lessonData(l)}>
@@ -171,12 +164,11 @@ export function vDashboard(){
         <button class="btn" data-act="quick">Yeni ekle</button></div>
     </section>
 
-    <!-- İki bağımsız sütun; telefonda tek sütun ve sıra: ders, yapılacaklar, ay, bugünün dersleri, yaklaşan, grafik. -->
+    <!-- İki bağımsız sütun; telefonda tek sütun ve sıra: ders, yapılacaklar, ay, bugünün dersleri, yaklaşan. -->
     <div class="bento">
       <div class="b-col b-main">
         ${heroCard(L)}
         ${L.length ? card("b-lessons", "Bugünün dersleri", count(L.length), lessonsBody) : ""}
-        ${card("b-bars", "Ay ay tahsilat", `<span class="hint">son 2 ay · bu ay · gelecek 2 ay</span>`, stackedBars(months, { title: "Aylık tahsilat" }))}
       </div>
       <div class="b-col b-side">
         ${taskCard()}

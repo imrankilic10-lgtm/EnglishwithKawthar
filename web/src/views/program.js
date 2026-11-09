@@ -3,12 +3,11 @@
 import { S, D, openSheet, toast } from "../app.js";
 import { esc } from "../lib/format.js";
 import { addDays, mondayOf, wd, toMin, pad, fmtDate, DAYS } from "../lib/dates.js";
-import { chip, empty, typeTag, ticket } from "../ui.js";
+import { chip, empty, typeTag, ticket, lessonData, clsColor } from "../ui.js";
 
 const HPX = 56;
 // claude.ai paylaşım sürümünde sayfa kendi başına dosya indiremez; PDF düğmesi gizlenir.
 const SHARE = import.meta.env.VITE_SHARE === "1";
-const lessonData = l => `data-c="${l.classId}" data-date="${l.date}" data-s="${l.start}" data-x="${l.extraId || ""}"`;
 const absentCount = l => Object.keys(l.absent).length;
 const flags = l => `${typeTag(l)}${l.cancelled ? `<span class="pill late">İptal</span>` : absentCount(l) ? `<span class="pill today">${absentCount(l)} gelmedi</span>` : ""}`;
 
@@ -26,7 +25,7 @@ function grid(dates, lessons, gs, ge){
         const top = (s - gs * 60) / 60 * HPX, ht = Math.max(22, (e - s) / 60 * HPX - 3);
         const ppl = D.participants(l);
         const names = ppl.map(p => `<span class="st ${l.absent[p.st.id] ? "abs" : ""}">• ${esc(p.st.name)}</span>`).join("");
-        return `<button class="blk cls-${S.classes[l.classId]?.color || "gri"} ${l.cancelled ? "off" : ""} ${l.extraId ? "xtra" : ""}" data-act="lesson" ${lessonData(l)}
+        return `<button class="blk cls-${clsColor(l.classId)} ${l.cancelled ? "off" : ""} ${l.extraId ? "xtra" : ""}" data-act="lesson" ${lessonData(l)}
           style="top:${top + 1}px;height:${ht}px;left:calc(${lane / n * 100}% + 3px);width:calc(${100 / n}% - 6px)">
           <b>${esc(D.clsName(l.classId))}</b><span class="st num">${l.start}–${l.end}</span>${flags(l) ? `<span class="st">${flags(l)}</span>` : ""}
           ${(e - s) >= 90 ? names : `<span class="st">${esc(ppl.map(p => p.st.name).join(", "))}</span>`}</button>`;
@@ -70,7 +69,7 @@ export function vProgram(){
     <div class="pg-scroll wide-only">${grid(dates, lessons, gs, ge)}</div>
     <div class="agenda narrow-only">${agenda(dates, lessons)}</div>`}
     ${noSlot.length ? `<div class="panel stack" style="gap:8px"><h3>Programda saati olmayan dersler</h3><div class="legend">${noSlot.map(c =>
-      `<button class="chip cls-${c.color || "gri"} chip-btn" data-act="classView" data-id="${c.id}">${esc(c.name)} · ${D.rosterOf(c.id).length} kişi</button>`).join("")}</div></div>` : ""}
+      `<button class="chip cls-${clsColor(c.id)} chip-btn" data-act="classView" data-id="${esc(c.id)}">${esc(c.name)} · ${D.rosterOf(c.id).length} kişi</button>`).join("")}</div></div>` : ""}
   </div>`;
 }
 

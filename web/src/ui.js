@@ -2,9 +2,12 @@
 import { S, D } from "./app.js";
 import { esc, TL, fmtH } from "./lib/format.js";
 import { fmtDate, daysBetween, DAYS } from "./lib/dates.js";
-import { PAYMODES, OWNER } from "./domain.js";
+import { PAYMODES, OWNER, COLORS } from "./domain.js";
 
-export const clsColor = cid => S.classes[cid]?.color || "gri";
+// Ders rengi sadece izinli listeden (veritabanındaki bozuk değer sınıf adı olarak sayfaya basılamasın).
+export const clsColor = cid => { const c = S.classes[cid]?.color; return COLORS.includes(c) ? c : "gri"; };
+// Bir derse dokununca açılan panel için veri öznitelikleri (tüm değerler kaçışlı).
+export const lessonData = l => `data-c="${esc(l.classId)}" data-date="${esc(l.date)}" data-s="${esc(l.start)}" data-x="${esc(l.extraId || "")}"`;
 export const chip = cid => `<span class="chip cls-${clsColor(cid)}">${esc(D.clsName(cid))}</span>`;
 // Baş harfli rozet: "Ali Can Yılmaz" -> "AY". Hepsi tek, sade lila ton (renk kuralı: dersin rengi sadece ders etiketinde).
 // İkinci parametre (ders) eski çağrılarla uyum için duruyor, kullanılmıyor.
@@ -16,7 +19,7 @@ export const avatar = (name, _cid, size = "") =>
   `<span class="av ${size}" aria-hidden="true">${esc(initials(name))}</span>`;
 // Ders saati bileti (ders renginde).
 export const ticket = (cid, start, end = "") =>
-  `<span class="tix cls-${clsColor(cid)}"><b>${start}</b>${end ? `<small>${end}</small>` : ""}</span>`;
+  `<span class="tix cls-${clsColor(cid)}"><b>${esc(start)}</b>${end ? `<small>${esc(end)}</small>` : ""}</span>`;
 export const empty =(msg, extra = "") => `<div class="empty">${msg}${extra}</div>`;
 export const shHead = (title, extra = "") =>
   `<div class="sh"><h2>${title}</h2><div class="toolbar">${extra}<button class="btn sm" data-act="close">Kapat</button></div></div>`;

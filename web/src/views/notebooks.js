@@ -74,6 +74,7 @@ function shSale(){
   const pid = d?.productId || sh.productId, p = S.products[pid]; if (!p) return null;
   const st = D.productStats(pid), left = st.left + (d ? Number(d.qty) || 0 : 0);
   const students = D.activeStudents();
+  if (d?.studentId && S.students[d.studentId] && !students.some(s => s.id === d.studentId)) students.unshift(S.students[d.studentId]);
   const sel = d?.studentId || sh.studentId || "";
   const out = sh.who ? sh.who === "out" : !!(d && !d.studentId);   // dışarıdan biri mi?
   const qty = d?.qty || 1, price = d ? d.unitPrice : p.price, paid = d ? !!d.paid : true;
