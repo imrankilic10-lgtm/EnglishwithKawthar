@@ -2,7 +2,7 @@
 import { S, D, UI, save, remove, strip, toast, openSheet, drawSheet } from "../app.js";
 import { PAYMODES, OWNER, isOwner } from "../domain.js";
 import { esc, TL, fmtH, uid, lower } from "../lib/format.js";
-import { addDays, wd, fmtDate, fmtDateYear, fmtDateLong, DAYS, DAYS_S, MONTHS, isDate } from "../lib/dates.js";
+import { addDays, wd, fmtDate, fmtDateYear, fmtDateLong, DAYS, DAYS_S, MONTHS, isDate, monthEnd, mondayOf, monthLabel } from "../lib/dates.js";
 import { chip, empty, shHead, duePill, attendPill, typeTag, payDesc, modeLabel, rateText, teacherText, unitLabel, classOptions, packageText, avatar, ticket, lessonData } from "../ui.js";
 
 const MONTHS_S = MONTHS.map(m => m.slice(0, 3));
@@ -46,6 +46,7 @@ function enrollmentCard(e){
       <button class="btn sm ghost" data-act="editEnroll" data-id="${e.id}">Düzenle</button></div>
     ${r ? dueBox(st, e, r) : ""}
     ${payStrip(e)}
+    ${on && (e.pay?.mode || "aylik") === "aylik" ? `<div><button class="btn sm ghost" data-act="monthAmt" data-id="${e.id}">Ay ay tutarlar ve ders sayıları</button></div>` : ""}
     <dl class="kv">
       <dt>Öğretmen</dt><dd>${esc(teacherText(e))}${e.teacher && e.teacherShare ? ` <span class="hint">· hoca payı ${TL(e.teacherShare)} / ${unitLabel(e)}</span>` : ""}</dd>
       <dt>Ücret</dt><dd class="num">${rateText(e)} · <span class="hint">${modeLabel(e)}: ${payDesc(e)}</span></dd>
@@ -126,11 +127,12 @@ function enrollFields(d, { full }){
     <div class="fgrid">
       <label class="f">Ders ücreti (TL)<input id="f_rate" type="number" min="0" inputmode="numeric" data-input="enrRecalc" value="${esc(d.rate || "")}"></label>
       ${full ? `<label class="f">Ücret birimi<select id="f_unit" data-change="enrRecalc"><option value="saat" ${d.rateUnit !== "hafta" ? "selected" : ""}>Saat başı</option><option value="hafta" ${d.rateUnit === "hafta" ? "selected" : ""}>Hafta başı</option></select></label>` : ""}
-      <label class="f" data-mode="aylik haftalik"><span id="amtLbl">${mode === "haftalik" ? "Haftalık" : "Aylık"} tutar (TL)</span><input id="f_amt" type="number" min="0" inputmode="numeric" data-input="amtInput" value="${esc(p.amount || "")}"></label>
+      <label class="f" data-mode="aylik haftalik" id="amtWrap"><span id="amtLbl">${mode === "haftalik" ? "Haftalık" : "Aylık"} tutar (TL)</span><input id="f_amt" type="number" min="0" inputmode="numeric" data-input="amtInput" value="${esc(p.amount || "")}"></label>
       <label class="f" data-mode="paket">Paket kaç saat<input id="f_pk" type="number" min="1" inputmode="numeric" data-input="enrRecalc" value="${esc(p.packageHours || 8)}"></label>
       ${full ? `<label class="f" data-mode="aylik">Ayın kaçında ödüyor<input id="f_dday" type="number" min="1" max="31" inputmode="numeric" value="${esc(mode === "aylik" ? p.dueDay || 1 : 1)}"></label>
         <label class="f" data-mode="haftalik">Ödeme günü<select id="f_wday">${[1, 2, 3, 4, 5, 6, 7].map(i => `<option value="${i}" ${mode === "haftalik" && Number(p.dueDay || 1) === i ? "selected" : ""}>${DAYS[i]}</option>`).join("")}</select></label>` : ""}
     </div>
+    <div class="seg" data-mode="aylik"><label><input type="checkbox" id="f_auto" data-change="enrRecalc" ${p.auto ? "checked" : ""}>Tutar her ay o ayın derslerinden hesaplansın</label></div>
     <div class="hint" id="amtHint"></div>`;
 }
 
@@ -147,8 +149,23 @@ function recalc(){
   $("#amtLbl").textContent = `${mode === "haftalik" ? "Haftalık" : "Aylık"} tutar (TL)`;
   if ($("#unitLbl")) $("#unitLbl").textContent = unit;
   const rate = Number(rateEl.value) || 0, wh = D.weeklyHours(cls);
+  const autoOn = mode === "aylik" && !!$("#f_auto")?.checked;
+  $("#amtWrap").hidden = !["aylik", "haftalik"].includes(mode) || autoOn;
   let text = "";
-  if (mode === "paket"){
+  if (autoOn){
+    // Bu ayın ve gelecek ayın programına göre örnek hesap (iptal edilen dersler sayılmaz).
+    const keys = [D.today().slice(0, 7)]; const [y, m] = keys[0].split("-").map(Number);
+    keys.push(m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`);
+    const ex = cls ? keys.map(k => {
+      const ls = D.classLessons(cls.id, `${k}-01`, monthEnd(k)).filter(l => l.type === "normal" && !l.cancelled);
+      const h = ls.reduce((a, l) => a + l.hours, 0);
+      const wk = new Set(ls.map(l => mondayOf(l.date))).size;
+      const amtK = Math.round((unit === "hafta" ? wk : h) * rate);
+      return `${MONTHS[Number(k.slice(5)) - 1]}: ${unit === "hafta" ? `${wk} hafta` : `${fmtH(h)} saat`} × ${TL(rate)} = ${TL(amtK)}`;
+    }) : [];
+    text = !cls ? "" : !wh ? "Bu dersin programda saati yok; otomatik hesap için önce dersin haftalık saatlerini gir."
+      : !rate ? "Ders ücretini yaz." : `${ex.join(" · ")}. İptal edilen dersler düşer, telafi / ekstra dersler eklenir. Bir ayın tutarını profilden elle de değiştirebilirsin.`;
+  } else if (mode === "paket"){
     const pk = Number($("#f_pk").value) || 0;
     text = rate && pk ? `Paket tutarı: ${TL(rate * pk)} (${pk} saat × ${TL(rate)}). Dersler yapıldıkça kalan saat otomatik düşer.` : "";
   } else if (rate){
@@ -179,8 +196,9 @@ function readEnroll(){
     pay.packageHours = Number($("#f_pk").value);
     if (!(pay.packageHours > 0)) return { error: "Paketin kaç saat olduğunu yaz." };
   } else {
-    pay.amount = Number($("#f_amt").value);
-    if (!(pay.amount > 0)) return { error: mode === "aylik" ? "Aylık tutarı yaz." : "Haftalık tutarı yaz." };
+    pay.amount = Number($("#f_amt").value) || 0;
+    if (mode === "aylik" && $("#f_auto")?.checked) pay.auto = true;
+    else if (!(pay.amount > 0)) return { error: mode === "aylik" ? "Aylık tutarı yaz." : "Haftalık tutarı yaz." };
     pay.dueDay = mode === "aylik" ? Number($("#f_dday")?.value || 1) : Number($("#f_wday")?.value || 1);
     if (mode === "aylik" && !(pay.dueDay >= 1 && pay.dueDay <= 31)) return { error: "Ödeme günü 1 ile 31 arasında olmalı." };
   }
@@ -243,7 +261,39 @@ function shEnrollForm(){
 
 const initEnrollForm = () => { recalc(); };
 
-export const sheets = { profile: shProfile, studentForm: shStudentForm, enrollForm: shEnrollForm };
+// ---------- ay ay tutarlar ----------
+// Aylık ödemede her ayın ders saati / sayısı ve tutarı. Bir ayın tutarı elle değiştirilebilir (pay.overrides);
+// kutu boş bırakılırsa o ay olağan tutar (otomatikte o ayın derslerinden hesaplanan) geçerli olur.
+function monthKeysOf(e){
+  const t = D.today(); const start = (e.startDate || t).slice(0, 7);
+  const season = D.seasonMonths(D.seasonOf(t));
+  return season.filter(k => k >= start);
+}
+function shMonthAmt(){
+  const e = S.enrollments[UI.sheet.id]; if (!e) return null;
+  const st = S.students[e.studentId]; const now = D.today().slice(0, 7);
+  const cells = Object.fromEntries(D.monthCells(e, monthKeysOf(e)).map(c => [c.key, c]));
+  const unitH = e.rateUnit === "hafta";
+  return `${shHead("Ay ay tutarlar")}
+    <div class="hint">${esc(st?.name || "")} · ${esc(D.clsName(e.classId))} · ${rateText(e)} · ${e.pay?.auto ? "tutar o ayın derslerinden hesaplanıyor" : `olağan aylık tutar ${TL(e.pay?.amount)}`}</div>
+    <form id="monthAmtForm" class="stack" novalidate>
+      <div class="list">${monthKeysOf(e).map(k => {
+        const mp = D.monthPlan(e, k); const c = cells[k];
+        const normal = e.pay?.auto ? mp.auto : Number(e.pay?.amount) || 0;
+        const info = `${mp.lessons} ders · ${unitH ? `${mp.weeks} hafta` : `${fmtH(mp.hours)} saat`}`;
+        const paid = c?.status === "odendi" ? ` · <span class="pill ok">ödendi ${TL(c.paid)}</span>` : c?.paid ? ` · ${TL(c.paid)} alındı` : "";
+        return `<label class="row static" style="gap:10px">
+          <span class="main"><span class="name">${monthLabel(k)}${k === now ? " · bu ay" : ""}</span><span class="sub">${info} · olağan ${TL(normal)}${paid}</span></span>
+          <span class="side" style="width:120px"><input type="number" min="0" inputmode="numeric" name="m_${k}" aria-label="${monthLabel(k)} tutarı"
+            placeholder="${normal}" value="${mp.manual ? esc(e.pay.overrides[k]) : ""}"></span></label>`;
+      }).join("")}</div>
+      <p class="hint" style="margin:0">Kutu boşsa o ay olağan tutar geçerli. Farklı bir tutar yazarsan o ay için o kullanılır (0 = o ay ödeme yok). İptal ettiğin dersler ders sayısından kendiliğinden düşer.</p>
+      <div id="formErr" class="err" role="alert"></div>
+      <div class="toolbar"><button class="btn pri" type="submit">Kaydet</button><button class="btn" type="button" data-act="backProfile" data-id="${e.studentId}">Vazgeç</button></div>
+    </form>`;
+}
+
+export const sheets = { profile: shProfile, studentForm: shStudentForm, enrollForm: shEnrollForm, monthAmt: shMonthAmt };
 
 export const actions = {
   profile: t => openSheet({ type: "profile", id: t.dataset.id }),
@@ -251,6 +301,8 @@ export const actions = {
   editStudent: t => openSheet({ type: "studentForm", form: true, id: t.dataset.id }),
   newEnroll: t => openSheet({ type: "enrollForm", form: true, studentId: t.dataset.id, onDraw: initEnrollForm }),
   editEnroll: t => openSheet({ type: "enrollForm", form: true, id: t.dataset.id, onDraw: initEnrollForm }),
+  monthAmt: t => openSheet({ type: "monthAmt", form: true, id: t.dataset.id }),
+  backProfile: t => openSheet({ type: "profile", id: t.dataset.id }),
   toggleHist(t){ const a = UI.sheet.all ||= {}; a[t.dataset.id] = !a[t.dataset.id]; drawSheet(); },
   ptab(t){ UI.sheet.ptab = t.dataset.t; drawSheet(); },
   askDelPay(t){ UI.sheet.confirmDel = t.dataset.id; drawSheet(); },
@@ -270,6 +322,19 @@ export const inputs = {
 };
 
 export const submits = {
+  async monthAmtForm(f, err){
+    const e = S.enrollments[UI.sheet.id]; if (!e) return;
+    const overrides = { ...(e.pay?.overrides || {}) };
+    for (const k of monthKeysOf(e)){
+      const v = f.elements[`m_${k}`]?.value.trim();
+      if (v === "" || v == null){ delete overrides[k]; continue; }
+      const n = Number(v); if (!(n >= 0)) return err(`${monthLabel(k)} için geçerli bir tutar yaz.`);
+      overrides[k] = n;
+    }
+    if (await save("enrollments", e.id, { ...strip(e), pay: { ...e.pay, overrides } })){
+      toast("Aylık tutarlar kaydedildi."); openSheet({ type: "profile", id: e.studentId });
+    }
+  },
   async stForm(f, err){
     const sh = UI.sheet;
     const name = $("#f_name").value.trim().replace(/\s+/g, " ");
