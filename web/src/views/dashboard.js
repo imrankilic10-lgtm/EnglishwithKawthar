@@ -7,11 +7,11 @@
 import { S, D, clock } from "../app.js";
 import { OWNER } from "../domain.js";
 import { esc, TL } from "../lib/format.js";
-import { addDays, parse, wd, toMin, daysBetween, DAYS, DAYS_S, MONTHS, pad } from "../lib/dates.js";
+import { addDays, parse, wd, toMin, daysBetween, DAYS, DAYS_S, MONTHS, pad, monthLabel } from "../lib/dates.js";
 import { SERIES } from "../charts.js";
 import { avatar, ticket, teacherText, lessonData } from "../ui.js";
 import { paymentRows } from "./payments.js";
-import { lateByStudent, unpaidCuts } from "../sheets/quick.js";
+import { lateByStudent, unpaidCuts, infoList, infoMonth, remindedOn } from "../sheets/quick.js";
 
 const TASK_LIMIT = 5, NEXT_LIMIT = 5;
 const names = l => D.participants(l).map(p => p.st.name).join(", ") || "Öğrenci yok";
@@ -32,7 +32,7 @@ function lessonState(l){
   if (l.date === D.today() && toMin(l.start) <= clock.nowMin()) return `<span class="st ok">${tag}Şu an</span>`;
   return tag ? `<span class="st">${tag.slice(0, -3)}</span>` : "";
 }
-const dueWhen = d => { const n = daysBetween(D.today(), d.dueDate); return n < 0 ? `${-n} gün gecikti` : n === 0 ? "bugün" : n === 1 ? "yarın" : `${n} gün sonra`; };
+const dueWhen = d => { const n = daysBetween(D.today(), d.dueDate); return n < 0 ? `son gün ${-n} gün önceydi` : n === 0 ? "bugün" : n === 1 ? "yarın" : `${n} gün sonra`; };
 
 // ---------- sıradaki ders + günün cetveli ----------
 function heroLesson(){
@@ -86,6 +86,14 @@ function tasks(){
     out.push({ tone: "red", icon: "i-msg", title: `${late.length} veliye hatırlatma gönder`,
       sub: `${ns.slice(0, 3).join(", ")}${ns.length > 3 ? ` ve ${ns.length - 3} kişi daha` : ""} · ${TL(late.reduce((a, g) => a + g.items.reduce((b, x) => b + x.d.amount, 0), 0))}`,
       btn: "Hazırla", act: `data-act="remind"` });
+  }
+  // Ay sonu: gelecek ayın ücretini velilere önceden bildir (bildirilmemiş kişi kaldıkça görünür).
+  const ik = infoMonth();
+  if (D.today().slice(8) >= "20"){
+    const left = infoList(ik).filter(g => !remindedOn("info", g.st.id, ik));
+    if (left.length) out.push({ tone: "amber", icon: "i-msg", title: `${left.length} veliye ${monthLabel(ik).split(" ")[0]} ücretini bildir`,
+      sub: `${left.slice(0, 3).map(g => g.st.name).join(", ")}${left.length > 3 ? ` ve ${left.length - 3} kişi daha` : ""}`,
+      btn: "Hazırla", act: `data-act="remindInfo"` });
   }
   const soon = D.pendingDues(3).filter(x => x.d.level !== "late");
   soon.slice(0, 2).forEach(({ e, st, d }) => out.push({ tone: "amber", icon: "i-wallet", av: avatar(st.name, e.classId, "sm"),

@@ -10,6 +10,7 @@ let draft = null, typed = false;
 const current = () => draft || {
   kinds: D.kinds().map(k => ({ key: k.key, label: k.label, defaultRate: k.defaultRate ?? "" })),
   teachers: D.teachers().map(t => ({ name: t.name, share: t.share || "", orig: t.name })),
+  graceDays: D.graceDays(),
 };
 function capture(){
   if (!document.getElementById("setForm")) return;
@@ -17,6 +18,7 @@ function capture(){
   draft = {
     kinds: rows("[data-kind-row]").map(r => ({ key: r.dataset.key, label: r.querySelector(".k-label").value, defaultRate: r.querySelector(".k-rate").value })),
     teachers: rows("[data-t-row]").map(r => ({ name: r.querySelector(".t-name").value, share: r.querySelector(".t-share").value, orig: r.dataset.orig || "" })),
+    graceDays: document.getElementById("f_grace")?.value ?? D.graceDays(),
   };
   typed = false;
 }
@@ -47,6 +49,10 @@ export function vSettings(){
           <input class="k-rate" data-input="setDirty" type="number" min="0" inputmode="numeric" aria-label="Varsayılan saat ücreti" placeholder="Saat ücreti" value="${esc(k.defaultRate)}">
           ${!DEFAULT_KINDS.some(x => x.key === k.key) && !used.has(k.key) ? `<button class="btn sm ghost" type="button" data-act="rmKind" data-key="${esc(k.key)}" aria-label="Türü kaldır">✕</button>` : `<span></span>`}</div>`).join("")}
         <div><button class="btn sm" type="button" data-act="addKind">+ Tür ekle</button></div>
+      </section>
+      <section class="panel stack" style="gap:10px"><h3>Ödeme toleransı</h3>
+        <p class="hint" style="margin:0">Ödeme günü geçtikten sonra kaç gün “bekliyor” görünsün? Bu süre dolunca “gecikti” olur ve hatırlatma listesine girer.</p>
+        <label class="f" style="max-width:200px">Tolerans (gün)<input id="f_grace" data-input="setDirty" type="number" min="0" max="31" inputmode="numeric" value="${esc(d.graceDays ?? 7)}"></label>
       </section>
       <section class="panel stack" style="gap:10px"><h3>Öğretmenler ve varsayılan hoca payı</h3>
         <p class="hint" style="margin:0">Pay, ders ücretiyle aynı birimdedir (ör. saatlik 650 TL). Veliden alınan ücretin bu kadarı hocaya gider, kalanı Kevser Hanım'a kalır.</p>
@@ -111,8 +117,11 @@ export const submits = {
       if (isOwner(name)) return err(`${OWNER} listede zaten var (en üstteki satır). Onun dersleri için hoca payı tutulmaz.`);
       names.add(lower(name)); teachers.push({ name, share: Number(t.share) || 0, orig: t.orig });
     }
-    const keep = draft; draft = null;
-    if (!(await save("settings", "main", { kinds, teachers: teachers.map(({ orig, ...t }) => t) }))){ draft = keep; return; }
+    const keep = draft;
+    const graceDays = Number(draft.graceDays);
+    if (!(graceDays >= 0 && graceDays <= 31)) return err("Tolerans 0 ile 31 gün arasında olmalı.");
+    draft = null;
+    if (!(await save("settings", "main", { ...strip(S.settings?.main || {}), kinds, teachers: teachers.map(({ orig, ...t }) => t), graceDays }))){ draft = keep; return; }
     // Adı değişen öğretmeni ders kayıtlarında ve ödemelerde de güncelle (hoca payları doğru kişide kalsın).
     let n = 0, fail = 0;
     for (const t of teachers) if (t.orig && t.orig !== t.name){
