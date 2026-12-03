@@ -6,6 +6,8 @@
 //   enrollments/{id}  kişinin bir derse kaydı: { studentId, classId, teacher, teacherShare, rate, rateUnit,
 //                     pay: { mode: aylik|haftalik|paket, amount?, dueDay?, packageHours?, overrides? }, startDate, active }
 //                     overrides: { dönem: tutar } — o dönemin tutarı farklıysa (ör. Kasım 7 ders = 3.500; 0 = o dönem ödeme yok)
+//                     auto: true (yalnız aylıkta) — her ayın tutarı o ayın programından hesaplanır:
+//                     saat başı ücrette ayın ders saati × ücret, hafta başı ücrette ayın haftası × ücret. amount yedek tutardır.
 //   classes/{id}      { name, kind, color, capacity, slots: [{ day, start, end }] }
 //   payments/{id}     { studentId, enrollmentId, date, amount, mode, period?, hours?, label, note,
 //                     teacher, teacherCut, teacherPaid, teacherPaidDate?, partial?, restDue? }
@@ -122,8 +124,9 @@ export function createDomain(S, clock){
     const byPeriod = new Map();
     for (const x of paymentsOfEnr(e.id)) if (x.period){ if (!byPeriod.has(x.period)) byPeriod.set(x.period, []); byPeriod.get(x.period).push(x); }
     const base = Number(p.amount) || 0, ov = p.overrides || {};
+    const auto = mode === "aylik" && p.auto;
     const item = (period, dueDate, label) => {
-      const full = ov[period] != null && ov[period] !== "" ? Number(ov[period]) || 0 : base;
+      const full = ov[period] != null && ov[period] !== "" ? Number(ov[period]) || 0 : auto ? monthPlan(e, period).auto : base;
       const pays = byPeriod.get(period) || [];
       const paid = pays.reduce((a, x) => a + (Number(x.amount) || 0), 0);
       const done = full <= 0 || (pays.length > 0 && (paid >= full || pays.some(x => !x.partial)));
@@ -150,15 +153,34 @@ export function createDomain(S, clock){
       }
     }
   }
+  // Bir ders kaydının o aydaki dersleri ve tutarı. Ay = "YYYY-MM".
+  // lessons/hours: iptal edilmemiş (ve "gelmedi, sayılmasın" olmayan) dersler. weeks: ayın haftalarından (perşembesi o ayda)
+  // ders olanlar. auto: programdan hesaplanan tutar. amount: o ay için geçerli tutar (elle girilmiş varsa o).
+  function monthPlan(e, key){
+    const from = `${key}-01`, to = monthEnd(key);
+    const ls = lessonsOfEnrollment(e, from, to).filter(l => counts(l, e.studentId));
+    const hours = ls.reduce((a, l) => a + l.hours, 0);
+    const weeks = new Set(ls.map(l => mondayOf(l.date)).filter(m => weekMonth(m) === key)).size;
+    const rate = Number(e.rate) || 0;
+    const auto = Math.round((e.rateUnit === "hafta" ? weeks : hours) * rate);
+    const ov = e.pay?.overrides || {};
+    const manual = ov[key] != null && ov[key] !== "";
+    const amount = manual ? Number(ov[key]) || 0 : e.pay?.auto ? auto : Number(e.pay?.amount) || 0;
+    return { key, lessons: ls.length, hours, weeks, auto, manual, amount };
+  }
   function periodDue(e, period){
     if (!period) return null;
     for (const x of periods(e)){ if (x.period === period) return x.baseDue; if (x.period > period) break; }
     return null;
   }
+  // Tolerans: son günden sonra `graceDays` gün "bekliyor" sayılır, ancak sonra "gecikti" olur (Ayarlar'dan; varsayılan 7).
+  const graceDays = () => { const g = S.settings?.main?.graceDays; return g === "" || g == null ? 7 : Math.max(0, Number(g) || 0); };
+  const isLate = due => !!due && addDays(due, graceDays()) < today();
   function levelOf(due){
     if (!due) return "none";
     const t = today();
-    if (due < t) return "late";
+    if (isLate(due)) return "late";
+    if (due < t) return "week";
     if (due === t) return "today";
     if (due <= addDays(t, 7)) return "week";
     return "ok";
@@ -234,7 +256,7 @@ export function createDomain(S, clock){
     let bekliyor = 0, gecikti = 0;
     for (const e of activeEnrollments()) for (const d of dues(e, addDays(end, 70))){
       if (dueMonth(d) !== key) continue;
-      if (d.dueDate < t) gecikti += d.amount; else bekliyor += d.amount;
+      if (isLate(d.dueDate)) gecikti += d.amount; else bekliyor += d.amount;
     }
     return { key, alinan, bekliyor, gecikti };
   }
@@ -279,7 +301,7 @@ export function createDomain(S, clock){
     }
     const sum = (list, f) => list.reduce((a, x) => a + (Number(f(x)) || 0), 0);
     return keys.map(k => {
-      const { paidWeeks, openWeeks, ...c } = cells[k], late = c.open.filter(x => x.dueDate < t);
+      const { paidWeeks, openWeeks, ...c } = cells[k], late = c.open.filter(x => isLate(x.dueDate));
       const weeks = new Set([...paidWeeks, ...openWeeks]).size, weeksPaid = [...paidWeeks].filter(w => !openWeeks.has(w)).length;
       // partial: aylık dönemin bir kısmı ödenmiş, kalanı bekleniyor.
       return { ...c, weeks, weeksPaid, partial: mode === "aylik" && c.pays.length > 0 && c.open.length + c.future.length > 0,
@@ -329,7 +351,7 @@ export function createDomain(S, clock){
     paymentsOfEnr, paymentsOfStudent,
     weekly, classLessons, lessonsBetween, lessonsOn, findLesson, isDone, attendanceOf, counts, participants,
     lessonsOfEnrollment, hoursDone, weeklyHours,
-    periods, periodDue, levelOf, status, dues, pendingDues, studentStatus, teacherCut, monthSummary,
+    periods, monthPlan, periodDue, levelOf, isLate, graceDays, status, dues, pendingDues, studentStatus, teacherCut, monthSummary,
     seasonOf, seasonMonths, monthCells, paymentMonth, dueMonth,
     salesOf, saleTotal, saleBuyer, productStats,
     kinds, kindLabel, teachers,

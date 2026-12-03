@@ -32,6 +32,7 @@ export function payDesc(e){
   const p = e.pay || {};
   if (p.mode === "paket") return `${p.packageHours || 8} saatlik paket · ${TL((p.packageHours || 8) * (e.rate || 0))}`;
   if (p.mode === "haftalik") return `Her hafta ${DAYS[p.dueDay || 1]} · ${TL(p.amount)}`;
+  if (p.auto) return `Her ayın ${p.dueDay || 1}'i · o ayın derslerine göre`;
   return `Her ayın ${p.dueDay || 1}'i · ${TL(p.amount)}`;
 }
 export const modeLabel = e => PAYMODES[e?.pay?.mode || "aylik"];
@@ -42,7 +43,7 @@ export function duePill(r){
   const days = daysBetween(D.today(), r.dueDate);
   if (r.level === "late") return `<span class="pill late">${-days} gün gecikti</span>`;
   if (r.level === "today") return `<span class="pill today">Bugün</span>`;
-  if (r.level === "week") return `<span class="pill week">${days} gün kaldı</span>`;
+  if (r.level === "week") return days < 0 ? `<span class="pill week">${-days} gün geçti</span>` : `<span class="pill week">${days} gün kaldı</span>`;
   return `<span class="pill ok">${fmtDate(r.dueDate)}</span>`;
 }
 // Paket özeti: "ödenen 8 saat · yapılan 5 saat · 3 saat kaldı" (eksi bakiye: ödenmeden yapılan saat)

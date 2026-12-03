@@ -745,3 +745,6 @@ body.login-mode .content{max-width:none;padding:0}
 .trend>summary::-webkit-details-marker{display:none}
 .trend[open]>summary{margin-bottom:12px}
 .trend[open]>summary .hint{visibility:hidden}
+.remind.rm-done{opacity:.72}
+.remind.rm-done .rm-h b.num{color:var(--muted, inherit)}
+.remind.rm-info .rm-n small{color:var(--muted, #6b6b6b)}
